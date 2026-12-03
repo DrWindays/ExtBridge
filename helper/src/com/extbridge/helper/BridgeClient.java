@@ -903,6 +903,50 @@ public class BridgeClient {
             r.recycle();
         }
     }
+    public static boolean[] toggleMediaAudioOutput() {
+        IBinder b = getService();
+        if (b == null) return null;
+
+        Parcel d = obtainInterfaceParcel();
+        Parcel r = Parcel.obtain();
+
+        try {
+            if (!b.transact(46, d, r, 0) || r.dataAvail() < 8) {
+                return null;
+            }
+
+            boolean success = r.readInt() == 1;
+            boolean hdmi = r.readInt() == 1;
+
+            return new boolean[]{success, hdmi};
+        } catch (Throwable t) {
+            return null;
+        } finally {
+            d.recycle();
+            r.recycle();
+        }
+    }
+    public static Boolean isMediaAudioOnHdmi() {
+        IBinder b = getService();
+        if (b == null) return null;
+
+        Parcel d = obtainInterfaceParcel();
+        Parcel r = Parcel.obtain();
+
+        try {
+            if (!b.transact(47, d, r, 0) || r.dataAvail() < 4) {
+                return null;
+            }
+
+            int value = r.readInt();
+            return value == 1;
+        } catch (Throwable t) {
+            return null;
+        } finally {
+            d.recycle();
+            r.recycle();
+        }
+    }
     private static TaskSnapshotData captureTaskSnapshotInternal(int taskId, String pkg, boolean live, boolean forceJpeg) {
         IBinder b = getService();
         if (b == null) return new TaskSnapshotData();

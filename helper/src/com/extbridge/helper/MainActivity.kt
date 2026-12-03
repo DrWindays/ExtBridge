@@ -183,6 +183,7 @@ class MainActivity : ComponentActivity() {
     private var displaySubTab by mutableIntStateOf(0) // 0=DeX, 1=Mirror
 
     private var daemonStatus by mutableStateOf(BridgeClient.Status())
+    private var audioHdmi by mutableStateOf<Boolean?>(null)
     private var screenDimmed by mutableStateOf(false)
     private var dockAutoHide by mutableStateOf(false)
 
@@ -514,6 +515,11 @@ class MainActivity : ComponentActivity() {
                 val prevMode = daemonStatus.mirrorMode
                 val wasConnected = daemonStatus.connected
                 daemonStatus = st
+                audioHdmi = if (st.connected) {
+                    BridgeClient.isMediaAudioOnHdmi()
+                } else {
+                    null
+                }
                 screenDimmed = (sys.valid && sys.screenDimmed) || BridgeService.isBlackoutActive()
 
                 if (st.connected) {
@@ -1050,7 +1056,43 @@ class MainActivity : ComponentActivity() {
                 icon = ExtVectorIcons.ScreenMirror,
                 active = false,
                 onClick = { testExternalScreenshot() },
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.weight(1f),
+            )
+            HyperBentoTile(
+                title = "音频输出",
+                subtitle = when (audioHdmi) {
+                    true -> "当前：HDMI"
+                    false -> "当前：平板扬声器"
+                    null -> "连接后切换"
+                },
+                icon = ExtVectorIcons.WirelessWave,
+                active = audioHdmi == true,
+                onClick = {
+                    if (!st.connected) return@HyperBentoTile
+
+                    Thread {
+                        val result = BridgeClient.toggleMediaAudioOutput()
+
+                        runOnUiThread {
+                            if (result != null && result.size >= 2 && result[0]) {
+                                audioHdmi = result[1]
+                                Toast.makeText(
+                                    this@MainActivity,
+                                    if (result[1]) "媒体声音已切换到 HDMI"
+                                    else "媒体声音已切换到平板扬声器",
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                            } else {
+                                Toast.makeText(
+                                    this@MainActivity,
+                                    "音频输出切换失败",
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                            }
+                        }
+                    }.start()
+                },
+                modifier = Modifier.weight(1f),
             )
         }
 
