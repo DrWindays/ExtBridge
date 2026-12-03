@@ -94,7 +94,7 @@ import java.util.regex.Pattern;
 public class ExtBridge implements Runnable {
     private static final String BINDER_DESC = "com.extbridge.daemon.IBridgeControl";
     private static final String EXPECTED_HELPER_CERT_SHA256 =
-            "e4f67b3012a16633006c64bfc9d5a95c7bdda10826bd729777c2a3066f49117c";
+            "13ceb878a7b9e0701a30acc3cb2cc3c6c5dad22b81e7710accc19bb24f7e374f";
     private static final Pattern PKG_NAME_PATTERN = Pattern.compile("^[a-zA-Z0-9_]+(\\.[a-zA-Z0-9_]+)+$");
     private static final Pattern CLS_NAME_PATTERN = Pattern.compile("^[a-zA-Z0-9_$]+(\\.[a-zA-Z0-9_$]+)+$");
     private static final String CONF_PATH = "/data/local/tmp/extbridge.conf";
@@ -4343,6 +4343,9 @@ public class ExtBridge implements Runnable {
                     captureTaskSnapshotToParcel(reqTid, pkg, modeFlag, reply);
                 }
                 return true;
+            } else if (code == 45) {
+                captureExternalDisplayToParcel(reply);
+                return true;
             } else if (code == 99) {
                 sShuttingDown = true;
                 cleanupDisplay(true);
@@ -4460,7 +4463,429 @@ public class ExtBridge implements Runnable {
         } catch (Throwable ignored) {}
         return false;
     }
+    private static Object getExternalDisplayToken(int displayId) {
+        try {
+            if (sDm == null || displayId <= 0) return null;
 
+            Display display = sDm.getDisplay(displayId);
+            if (display == null) {
+                System.err.println("EXTBRIDGE_SCREENSHOT_NO_DISPLAY id=" + displayId);
+                return null;
+            }
+
+            Method getAddress = Display.class.getMethod("getAddress");
+            Object address = getAddress.invoke(display);
+            if (address == null) {
+                System.err.println("EXTBRIDGE_SCREENSHOT_NO_ADDRESS id=" + displayId);
+                return null;
+            }
+
+            // HyperOS 使用 StablePhysical，不能限定为 AOSP Physical 类型
+            Method getPhysicalDisplayId =
+                    address.getClass().getMethod("getPhysicalDisplayId");
+
+            Object physicalIdValue = getPhysicalDisplayId.invoke(address);
+
+            if (!(physicalIdValue instanceof Number)) {
+                System.err.println("EXTBRIDGE_SCREENSHOT_BAD_PHYSICAL_ID"
+                        + " id=" + displayId
+                        + " address=" + address.getClass().getName()
+                        + " value=" + physicalIdValue);
+                return null;
+            }
+
+            long physicalId = ((Number) physicalIdValue).longValue();
+
+            System.out.println("EXTBRIDGE_SCREENSHOT_PHYSICAL_ID"
+                    + " displayId=" + displayId
+                    + " address=" + address.getClass().getName()
+                    + " physicalId=" + Long.toUnsignedString(physicalId));
+
+            Class<?> scCls = Class.forName("android.view.SurfaceControl");
+
+            for (Method m : scCls.getDeclaredMethods()) {
+                String name = m.getName().toLowerCase();
+                if (name.contains("display")
+                        || name.contains("physical")
+                        || name.contains("capture")
+                        || name.contains("screenshot")) {
+                    System.out.println("EXTBRIDGE_SC_METHOD " + m.toGenericString());
+                }
+            }
+
+            for (Method m : scCls.getMethods()) {
+                String name = m.getName().toLowerCase();
+                if (name.contains("display")
+                        || name.contains("physical")
+                        || name.contains("capture")
+                        || name.contains("screenshot")) {
+                    System.out.println("EXTBRIDGE_SC_PUBLIC_METHOD " + m.toGenericString());
+                }
+            }
+
+            try {
+
+                Class<?> cls = Class.forName("android.window.ScreenCapture");
+
+                for (Method m : cls.getDeclaredMethods()) {
+                    System.out.println("EXTBRIDGE_CAPTURE_METHOD " + m.toGenericString());
+                }
+
+                for (Class<?> c : cls.getDeclaredClasses()) {
+                    System.out.println("EXTBRIDGE_CAPTURE_CLASS " + c.getName());
+
+                    for (Method m : c.getDeclaredMethods()) {
+                        System.out.println("EXTBRIDGE_CAPTURE_NESTED_METHOD "
+                                + m.toGenericString());
+                    }
+                }
+            } catch (Throwable t) {
+                System.err.println("EXTBRIDGE_CAPTURE_CLASS_ERR " + t);
+            }
+
+            try {
+                for (java.lang.reflect.Field f : Display.class.getDeclaredFields()) {
+                    System.out.println("EXTBRIDGE_DISPLAY_FIELD " + f.toGenericString());
+                }
+
+                for (Method m : Display.class.getDeclaredMethods()) {
+                    String name = m.getName().toLowerCase();
+                    if (name.contains("token") || name.contains("address")
+                            || name.contains("display")) {
+                        System.out.println("EXTBRIDGE_DISPLAY_METHOD " + m.toGenericString());
+                    }
+                }
+            } catch (Throwable t) {
+                System.err.println("EXTBRIDGE_DISPLAY_INSPECT_ERR " + t);
+            }
+
+            try {
+                Class<?> paramsCls =
+                        Class.forName("android.window.ScreenCapture$ScreenCaptureParams");
+
+                for (java.lang.reflect.Constructor<?> c :
+                        paramsCls.getDeclaredConstructors()) {
+                    System.out.println("EXTBRIDGE_PARAMS_CTOR " + c.toGenericString());
+                }
+
+                for (java.lang.reflect.Field f :
+                        paramsCls.getDeclaredFields()) {
+                    System.out.println("EXTBRIDGE_PARAMS_FIELD " + f.toGenericString());
+                }
+
+                Class<?> errorCls =
+                        Class.forName("android.window.ScreenCapture$ScreenCaptureErrorCode");
+
+                for (java.lang.reflect.Field f : errorCls.getDeclaredFields()) {
+                    if (java.lang.reflect.Modifier.isStatic(f.getModifiers())) {
+                        System.out.println("EXTBRIDGE_CAPTURE_ERROR " + f.toGenericString());
+                    }
+                }
+
+
+                for (String name : new String[]{
+                        "SECURE_CONTENT_POLICY_CAPTURE",
+                        "SECURE_CONTENT_POLICY_REDACT",
+                        "SECURE_CONTENT_POLICY_THROW_EXCEPTION",
+                        "PROTECTED_CONTENT_POLICY_CAPTURE",
+                        "PROTECTED_CONTENT_POLICY_REDACT",
+                        "PROTECTED_CONTENT_POLICY_THROW_EXCEPTION",
+                        "CAPTURE_MODE_NONE",
+                        "CAPTURE_MODE_REQUIRE_OPTIMIZED"
+                }) {
+                    try {
+                        java.lang.reflect.Field f = paramsCls.getDeclaredField(name);
+                        System.out.println("EXTBRIDGE_PARAM_VALUE "
+                                + name + "=" + f.getInt(null));
+                    } catch (Throwable t) {
+                        System.err.println("EXTBRIDGE_PARAM_VALUE_ERR " + name + ": " + t);
+                    }
+                }
+
+            } catch (Throwable t) {
+                System.err.println("EXTBRIDGE_PARAMS_INSPECT_ERR " + t);
+            }
+
+
+            return null;
+
+            //Object token = getPhysicalDisplayToken.invoke(null, physicalId);
+
+            //System.out.println("EXTBRIDGE_SCREENSHOT_TOKEN"
+             //       + " displayId=" + displayId
+              //      + " physicalId=" + Long.toUnsignedString(physicalId)
+               //     + " token=" + (token != null));
+
+            //return token;
+        } catch (Throwable t) {
+            System.err.println("EXTBRIDGE_SCREENSHOT_TOKEN_ERR: " + t);
+            return null;
+        }
+    }
+
+    private static boolean sApplicationSharedMemoryInitialized = false;
+
+    private static synchronized void ensureApplicationSharedMemoryInitialized()
+            throws Exception {
+
+        if (sApplicationSharedMemoryInitialized) {
+            return;
+        }
+
+        Class<?> asmClass = Class.forName(
+                "com.android.internal.os.ApplicationSharedMemory"
+        );
+
+        // 先检查是否已经初始化
+        try {
+            asmClass.getMethod("getInstance").invoke(null);
+            sApplicationSharedMemoryInitialized = true;
+
+            System.out.println(
+                    "EXTBRIDGE_APPLICATION_SHARED_MEMORY_ALREADY_INITIALIZED"
+            );
+            return;
+
+        } catch (java.lang.reflect.InvocationTargetException e) {
+            if (!(e.getCause() instanceof IllegalStateException)) {
+                throw e;
+            }
+        }
+
+        // 创建并注册当前 daemon 进程的共享内存实例
+        Object instance = asmClass.getMethod("create").invoke(null);
+
+        asmClass.getMethod(
+                "setInstance",
+                asmClass
+        ).invoke(null, instance);
+
+        // 再次确认
+        asmClass.getMethod("getInstance").invoke(null);
+
+        sApplicationSharedMemoryInitialized = true;
+
+        System.out.println(
+                "EXTBRIDGE_APPLICATION_SHARED_MEMORY_INITIALIZED"
+        );
+    }
+
+    private static void captureExternalDisplayToParcel(Parcel reply) {
+        java.util.concurrent.CountDownLatch latch =
+                new java.util.concurrent.CountDownLatch(1);
+
+        java.util.concurrent.atomic.AtomicReference<Object> resultRef =
+                new java.util.concurrent.atomic.AtomicReference<>(null);
+
+        java.util.concurrent.atomic.AtomicReference<Throwable> errorRef =
+                new java.util.concurrent.atomic.AtomicReference<>(null);
+
+        try {
+            int displayId = sExtId;
+
+            if (displayId <= 0) {
+                System.err.println("EXTBRIDGE_SCREENSHOT_INVALID_DISPLAY id=" + displayId);
+                reply.writeInt(0);
+                return;
+            }
+            ensureApplicationSharedMemoryInitialized();
+            Class<?> captureCls =
+                    Class.forName("android.window.ScreenCapture");
+
+            Class<?> paramsCls =
+                    Class.forName("android.window.ScreenCapture$ScreenCaptureParams");
+
+            Class<?> receiverCls =
+                    Class.forName("android.os.OutcomeReceiver");
+
+            // Android 17 ScreenCaptureParams 私有构造器
+            java.lang.reflect.Constructor<?> constructor =
+                    paramsCls.getDeclaredConstructor(
+                            int.class, int.class, int.class,
+                            int.class, int.class,
+                            boolean.class, boolean.class, boolean.class
+                    );
+
+            constructor.setAccessible(true);
+
+            // 参数顺序：
+            // displayId
+            // secureContentPolicy
+            // protectedContentPolicy
+            // captureMode
+            // pixelFormat
+            // useDisplayInstallationOrientation
+            // includeSystemOverlays
+            // preserveDisplayColors
+
+            int securePolicy = 0;       // REDACT
+            int protectedPolicy = 0;    // REDACT
+            int captureMode = 0;        // CAPTURE_MODE_NONE
+            int pixelFormat = android.graphics.PixelFormat.RGBA_8888;
+
+            Object params = constructor.newInstance(
+                    displayId,
+                    securePolicy,
+                    protectedPolicy,
+                    captureMode,
+                    pixelFormat,
+                    false,
+                    false,
+                    false
+            );
+
+            java.util.concurrent.Executor executor =
+                    command -> command.run();
+
+            Object receiver = java.lang.reflect.Proxy.newProxyInstance(
+                    receiverCls.getClassLoader(),
+                    new Class<?>[]{receiverCls},
+                    (proxy, method, args) -> {
+                        String name = method.getName();
+
+                        if ("onResult".equals(name)) {
+                            resultRef.set(args != null && args.length > 0
+                                    ? args[0] : null);
+                            latch.countDown();
+                            return null;
+                        }
+
+                        if ("onError".equals(name)) {
+                            errorRef.set(args != null && args.length > 0
+                                    && args[0] instanceof Throwable
+                                    ? (Throwable) args[0]
+                                    : new RuntimeException("ScreenCapture failed"));
+                            latch.countDown();
+                            return null;
+                        }
+
+                        if ("toString".equals(name)) {
+                            return "ExtBridgeScreenCaptureReceiver";
+                        }
+
+                        if ("hashCode".equals(name)) {
+                            return System.identityHashCode(proxy);
+                        }
+
+                        if ("equals".equals(name)) {
+                            return proxy == (args != null && args.length > 0
+                                    ? args[0] : null);
+                        }
+
+                        return null;
+                    }
+            );
+
+            System.out.println(
+                    "EXTBRIDGE_SCREENSHOT_API_START displayId=" + displayId
+            );
+
+            java.lang.reflect.Method captureMethod =
+                    captureCls.getMethod(
+                            "capture",
+                            paramsCls,
+                            java.util.concurrent.Executor.class,
+                            receiverCls
+                    );
+
+            captureMethod.invoke(null, params, executor, receiver);
+
+            // 等待异步截图结果
+            if (!latch.await(10, java.util.concurrent.TimeUnit.SECONDS)) {
+                throw new RuntimeException("ScreenCapture callback timeout");
+            }
+
+            Throwable captureError = errorRef.get();
+
+            if (captureError != null) {
+                throw new RuntimeException(
+                        "ScreenCapture onError", captureError
+                );
+            }
+
+            Object screenshot = resultRef.get();
+
+            if (screenshot == null) {
+                throw new RuntimeException("ScreenCapture returned null result");
+            }
+
+            Object hb = screenshot.getClass()
+                    .getMethod("getHardwareBuffer")
+                    .invoke(screenshot);
+
+            if (!(hb instanceof android.hardware.HardwareBuffer)) {
+                throw new RuntimeException("Invalid HardwareBuffer: " + hb);
+            }
+
+            android.hardware.HardwareBuffer buffer =
+                    (android.hardware.HardwareBuffer) hb;
+
+            int width = buffer.getWidth();
+            int height = buffer.getHeight();
+
+            if (buffer.isClosed() || width <= 0 || height <= 0) {
+                throw new RuntimeException(
+                        "Invalid screenshot buffer "
+                                + width + "x" + height
+                );
+            }
+
+            int csOrdinal = android.graphics.ColorSpace.Named.SRGB.ordinal();
+
+            try {
+                Object cs = screenshot.getClass()
+                        .getMethod("getColorSpace")
+                        .invoke(screenshot);
+
+                if (cs instanceof android.graphics.ColorSpace) {
+                    int id = ((android.graphics.ColorSpace) cs).getId();
+
+                    if (id >= 0
+                            && id < android.graphics.ColorSpace.Named.values().length) {
+                        csOrdinal = id;
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+
+            System.out.println(
+                    "EXTBRIDGE_SCREENSHOT_API_OK"
+                            + " displayId=" + displayId
+                            + " size=" + width + "x" + height
+            );
+
+            // 保持原有 Parcel 协议不变
+            reply.writeInt(1);
+            reply.writeInt(csOrdinal);
+            buffer.writeToParcel(reply, 0);
+
+        } catch (Throwable t) {
+            System.err.println(
+                    "EXTBRIDGE_SCREENSHOT_API_ERROR: " + t
+            );
+
+            Throwable cause = t;
+
+            while (cause != null) {
+                System.err.println(
+                        "EXTBRIDGE_SCREENSHOT_STACK: " + cause
+                );
+
+                for (StackTraceElement element : cause.getStackTrace()) {
+                    System.err.println(
+                            "    at " + element
+                    );
+                }
+
+                cause = cause.getCause();
+            }
+
+            reply.writeInt(0);
+
+        } finally {
+            // 不要在这里提前关闭 HardwareBuffer。
+        }
+    }
     private static void captureTaskSnapshotToParcel(int reqTid, String pkg, int modeFlag, Parcel reply) {
         String validPkg = isValidPackageName(pkg) ? pkg : null;
         int tid = reqTid > 0 ? reqTid : findTaskIdForPkg(validPkg);
