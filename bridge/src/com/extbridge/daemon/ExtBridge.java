@@ -173,6 +173,8 @@ public class ExtBridge implements Runnable {
     private static final int EDGE_MARGIN_MIN_PX = 48;
 
     private static volatile int sInputToExt = 1;
+    // Whether scrcpy UHID input devices should be routed to the external display.
+    private static volatile boolean sRouteScrcpyUhid = true;
     private static volatile int sLastExtInputCnt = -1;
     private static volatile String sLastExtInputSig = "";
     private static final ArrayList<String> sBoundDescs = new ArrayList<>();
@@ -1902,7 +1904,16 @@ public class ExtBridge implements Runnable {
         sHandler.removeCallbacks(sMirCursorAutoHideRunnable);
         sHandler.postDelayed(sMirCursorAutoHideRunnable, 8000L);
     }
+    private static boolean isRoutableInputDevice(InputDevice dev) {
+        if (dev == null || dev.isVirtual()) return false;
 
+        // Physical external input devices are always routed.
+        if (dev.isExternal()) return true;
+
+        // scrcpy UHID devices are reported as non-external by Android.
+        return sRouteScrcpyUhid
+                && "scrcpy".equalsIgnoreCase(dev.getName());
+    }
     private static boolean hasExternalCursorDevice() {
         long now = SystemClock.uptimeMillis();
         if (now - sLastExtMouseCheckMs < 4000L) return sCachedExtMousePresent;
@@ -1912,7 +1923,7 @@ public class ExtBridge implements Runnable {
             if (sIm != null) {
                 for (int id : sIm.getInputDeviceIds()) {
                     InputDevice dev = sIm.getInputDevice(id);
-                    if (dev != null && dev.isExternal() && !dev.isVirtual()) {
+                    if (isRoutableInputDevice(dev)) {
                         int src = dev.getSources();
                         if ((src & InputDevice.SOURCE_MOUSE) == InputDevice.SOURCE_MOUSE
                                 || (src & InputDevice.SOURCE_TOUCHPAD) == InputDevice.SOURCE_TOUCHPAD) {
@@ -2725,7 +2736,7 @@ public class ExtBridge implements Runnable {
                 if (ids != null) {
                     for (int id : ids) {
                         InputDevice dev = sIm.getInputDevice(id);
-                        if (dev == null || !dev.isExternal() || dev.isVirtual()) continue;
+                        if (!isRoutableInputDevice(dev)) continue;
                         String desc = dev.getDescriptor();
                         if (desc != null) {
                             try { sMRemAssoc.invoke(sIm, desc); } catch (Throwable ignored) {}
@@ -2746,7 +2757,7 @@ public class ExtBridge implements Runnable {
                 ArrayList<String> descs = new ArrayList<>();
                 for (int id : ids) {
                     InputDevice dev = sIm.getInputDevice(id);
-                    if (dev == null || !dev.isExternal() || dev.isVirtual()) continue;
+                    if (!isRoutableInputDevice(dev)) continue;
                     extCnt++;
                     String desc = dev.getDescriptor();
                     if (desc != null) descs.add(desc);
@@ -2796,7 +2807,7 @@ public class ExtBridge implements Runnable {
             ArrayList<String> descs = new ArrayList<>();
             for (int id : ids) {
                 InputDevice dev = sIm.getInputDevice(id);
-                if (dev != null && dev.isExternal() && !dev.isVirtual()) {
+                if (isRoutableInputDevice(dev)) {
                     extCnt++;
                     String desc = dev.getDescriptor();
                     if (desc != null) descs.add(desc);
@@ -4609,6 +4620,27 @@ public class ExtBridge implements Runnable {
             } else if (code == 47) {
                 if (reply != null) {
                     reply.writeInt(isMediaAudioOnHdmi() ? 1 : 0);
+                }
+                return true;
+            } else if (code == 48) {
+                boolean enabled = data.readInt() != 0;
+
+                if (sRouteScrcpyUhid != enabled) {
+                    sRouteScrcpyUhid = enabled;
+
+                    // Invalidate cached input-device information.
+                    sLastExtInputCnt = -1;
+                    sLastExtInputSig = "";
+                    sLastExtMouseCheckMs = 0L;
+                    sCachedExtMousePresent = false;
+
+                    // Immediately remove/rebuild associations.
+                    // Physical external devices remain routable.
+                    syncInput();
+                }
+
+                if (reply != null) {
+                    reply.writeInt(sRouteScrcpyUhid ? 1 : 0);
                 }
                 return true;
             } else if (code == 99) {

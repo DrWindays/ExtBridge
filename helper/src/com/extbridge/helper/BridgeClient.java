@@ -278,7 +278,28 @@ public class BridgeClient {
             r.recycle();
         }
     }
+    public static boolean setRouteScrcpyUhid(boolean enabled) {
+        IBinder b = getService();
+        if (b == null) return false;
 
+        Parcel d = obtainInterfaceParcel();
+        Parcel r = Parcel.obtain();
+
+        try {
+            d.writeInt(enabled ? 1 : 0);
+
+            if (!b.transact(48, d, r, 0) || r.dataAvail() < 4) {
+                return false;
+            }
+
+            return r.readInt() == (enabled ? 1 : 0);
+        } catch (Throwable t) {
+            return false;
+        } finally {
+            d.recycle();
+            r.recycle();
+        }
+    }
     public static void sendBack() { simpleOneWay(11); }
     public static void relaunchLauncher() { simpleOneWay(12); }
     public static void sendHome() { simpleOneWay(13); }

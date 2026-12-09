@@ -155,6 +155,7 @@ class MainActivity : ComponentActivity() {
 
         private const val PREF_ONBOARDING = "extbridge_onboarding"
         private const val KEY_STARTUP_PERMS_DONE = "startup_perms_done"
+        private const val KEY_ROUTE_SCRCPY_UHID = "route_scrcpy_uhid"
         private const val KEY_NOTIF_ASKED = "notif_asked"
         private const val KEY_DEV_GUIDE_DONE = "dev_guide_done"
 
@@ -186,6 +187,7 @@ class MainActivity : ComponentActivity() {
     private var audioHdmi by mutableStateOf<Boolean?>(null)
     private var screenDimmed by mutableStateOf(false)
     private var dockAutoHide by mutableStateOf(false)
+    private var routeScrcpyUhid by mutableStateOf(true)
 
     // DeX canvas editing state
     private var selW by mutableIntStateOf(2560)
@@ -485,6 +487,8 @@ class MainActivity : ComponentActivity() {
         widgetSlot1Ratio = BridgeService.getMirrorWidgetRatio(this, 1)
         widgetSlot0Label = resolveBoundWidgetLabel(0)
         widgetSlot1Label = resolveBoundWidgetLabel(1)
+        routeScrcpyUhid = onboardingPrefs()
+            .getBoolean(KEY_ROUTE_SCRCPY_UHID, true)
     }
 
     private fun resolveBoundWidgetLabel(slot: Int): String? {
@@ -510,11 +514,18 @@ class MainActivity : ComponentActivity() {
         Thread {
             val st = BridgeClient.getStatus()
             val sys = if (st.connected) BridgeClient.getSysStatus() else BridgeClient.SysStatus()
+            // 将本地保存的 scrcpy UHID 路由设置同步到守护进程
+            val routeScrcpy = onboardingPrefs()
+                .getBoolean(KEY_ROUTE_SCRCPY_UHID, true)
+            if (st.connected) {
+                BridgeClient.setRouteScrcpyUhid(routeScrcpy)
+            }
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread
                 val prevMode = daemonStatus.mirrorMode
                 val wasConnected = daemonStatus.connected
                 daemonStatus = st
+                routeScrcpyUhid = routeScrcpy
                 audioHdmi = if (st.connected) {
                     BridgeClient.isMediaAudioOnHdmi()
                 } else {
@@ -1587,6 +1598,33 @@ class MainActivity : ComponentActivity() {
                             runOnUiThread {
                                 BridgeService.refreshFromReceiver(this@MainActivity)
                                 refreshAllState(false)
+                            }
+                        }.start()
+                    },
+                )
+                SectionLine()
+                SwitchPreference(
+                    title = "路由 scrcpy UHID 设备",
+                    summary = "开启后将 scrcpy 创建的虚拟鼠标和键盘路由到扩展屏；关闭后仅影响 scrcpy，不影响实体外接键鼠",
+                    checked = routeScrcpyUhid,
+                    onCheckedChange = { next ->
+                        routeScrcpyUhid = next
+
+                        onboardingPrefs().edit()
+                            .putBoolean(KEY_ROUTE_SCRCPY_UHID, next)
+                            .apply()
+
+                        Thread {
+                            val ok = BridgeClient.setRouteScrcpyUhid(next)
+
+                            runOnUiThread {
+                                if (!ok) {
+                                    Toast.makeText(
+                                        this@MainActivity,
+                                        "设置已保存，等待 ExtBridge 连接后同步",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
                             }
                         }.start()
                     },
