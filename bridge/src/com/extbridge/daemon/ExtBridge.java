@@ -539,14 +539,20 @@ public class ExtBridge implements Runnable {
             t.printStackTrace(System.err);
         }
     }
+
     private static boolean setMediaAudioOutput(boolean hdmi) {
         try {
             AudioManager audioManager =
                     (AudioManager) sCtx.getSystemService(Context.AUDIO_SERVICE);
 
-            Class<?> amCls = Class.forName("android.media.AudioManager");
+            Class<?> amCls =
+                    Class.forName("android.media.AudioManager");
+
             Class<?> strategyCls =
-                    Class.forName("android.media.audiopolicy.AudioProductStrategy");
+                    Class.forName(
+                            "android.media.audiopolicy.AudioProductStrategy"
+                    );
+
             Class<?> deviceAttrCls =
                     Class.forName("android.media.AudioDeviceAttributes");
 
@@ -556,18 +562,14 @@ public class ExtBridge implements Runnable {
             Method getLegacyStreamType =
                     strategyCls.getMethod(
                             "getLegacyStreamTypeForAudioAttributes",
-                            Class.forName("android.media.AudioAttributes"));
+                            Class.forName("android.media.AudioAttributes")
+                    );
 
             Method getPreferred =
                     amCls.getMethod(
                             "getPreferredDeviceForStrategy",
-                            strategyCls);
-
-            Method setPreferred =
-                    amCls.getMethod(
-                            "setPreferredDeviceForStrategy",
-                            strategyCls,
-                            deviceAttrCls);
+                            strategyCls
+                    );
 
             @SuppressWarnings("unchecked")
             java.util.List<Object> strategies =
@@ -577,57 +579,146 @@ public class ExtBridge implements Runnable {
 
             for (Object strategy : strategies) {
                 Object attrs =
-                        strategyCls.getMethod("getAudioAttributes").invoke(strategy);
+                        strategyCls.getMethod("getAudioAttributes")
+                                .invoke(strategy);
 
                 int legacyStream =
-                        ((Integer) getLegacyStreamType.invoke(strategy, attrs)).intValue();
+                        ((Integer) getLegacyStreamType.invoke(strategy, attrs))
+                                .intValue();
 
-                if (legacyStream == android.media.AudioManager.STREAM_MUSIC) {
+                if (legacyStream == AudioManager.STREAM_MUSIC) {
                     mediaStrategy = strategy;
                     break;
                 }
             }
 
             if (mediaStrategy == null) {
-                System.err.println("EXTBRIDGE_AUDIO_MEDIA_STRATEGY_NOT_FOUND");
-                return false;
-            }
-
-            AudioDeviceInfo[] outputs =
-                    audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS);
-
-            AudioDeviceInfo target = null;
-
-            for (AudioDeviceInfo info : outputs) {
-                int type = info.getType();
-
-                if (hdmi && type == AudioDeviceInfo.TYPE_HDMI) {
-                    target = info;
-                    break;
-                }
-
-                if (!hdmi && type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER) {
-                    target = info;
-                    break;
-                }
-            }
-
-            if (target == null) {
                 System.err.println(
-                        "EXTBRIDGE_AUDIO_TARGET_NOT_FOUND hdmi=" + hdmi);
+                        "EXTBRIDGE_AUDIO_MEDIA_STRATEGY_NOT_FOUND"
+                );
                 return false;
             }
 
-            Object deviceAttributes =
-                    deviceAttrCls
-                            .getConstructor(AudioDeviceInfo.class)
-                            .newInstance(target);
+            boolean result;
+            Method setPreferred =
+                    amCls.getMethod(
+                            "setPreferredDeviceForStrategy",
+                            strategyCls,
+                            deviceAttrCls
+                    );
+            if (hdmi) {
+                // HDMI mode: explicitly select HDMI output.
+                AudioDeviceInfo target = null;
 
-            boolean result =
-                    ((Boolean) setPreferred.invoke(
-                            audioManager,
-                            mediaStrategy,
-                            deviceAttributes)).booleanValue();
+                AudioDeviceInfo[] outputs =
+                        audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS);
+
+                for (AudioDeviceInfo info : outputs) {
+                    if (info.getType() == AudioDeviceInfo.TYPE_HDMI) {
+                        target = info;
+                        break;
+                    }
+                }
+
+                if (target == null) {
+                    System.err.println(
+                            "EXTBRIDGE_AUDIO_HDMI_NOT_FOUND"
+                    );
+                    return false;
+                }
+
+                Object deviceAttributes =
+                        deviceAttrCls
+                                .getConstructor(AudioDeviceInfo.class)
+                                .newInstance(target);
+
+                result =
+                        ((Boolean) setPreferred.invoke(
+                                audioManager,
+                                mediaStrategy,
+                                deviceAttributes
+                        )).booleanValue();
+
+
+            } else {
+                // Tablet mode:
+                // Bluetooth / wired connected -> let Android route automatically.
+                // No external audio device -> explicitly select built-in speaker.
+
+                AudioDeviceInfo[] outputs =
+                        audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS);
+
+                boolean hasExternalAudio = false;
+                AudioDeviceInfo speaker = null;
+
+                for (AudioDeviceInfo info : outputs) {
+                    int type = info.getType();
+
+                    if (type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER) {
+                        speaker = info;
+                    }
+
+                    // Bluetooth audio devices
+                    if (type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP
+                            || type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO
+                            || type == AudioDeviceInfo.TYPE_BLE_HEADSET
+                            || type == AudioDeviceInfo.TYPE_BLE_SPEAKER) {
+                        hasExternalAudio = true;
+                    }
+
+                    // Wired audio devices
+                    if (type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES
+                            || type == AudioDeviceInfo.TYPE_WIRED_HEADSET
+                            || type == AudioDeviceInfo.TYPE_USB_HEADSET) {
+                        hasExternalAudio = true;
+                    }
+                }
+
+                if (hasExternalAudio) {
+                    // Let Android handle Bluetooth / wired routing.
+                    Method removePreferred =
+                            amCls.getMethod(
+                                    "removePreferredDeviceForStrategy",
+                                    strategyCls
+                            );
+
+                    result =
+                            ((Boolean) removePreferred.invoke(
+                                    audioManager,
+                                    mediaStrategy
+                            )).booleanValue();
+
+                    System.out.println(
+                            "EXTBRIDGE_AUDIO_AUTO_ROUTE external=true"
+                    );
+
+                } else {
+                    // No external audio device: force built-in speaker.
+                    if (speaker == null) {
+                        System.err.println(
+                                "EXTBRIDGE_AUDIO_SPEAKER_NOT_FOUND"
+                        );
+                        return false;
+                    }
+
+                    Object deviceAttributes =
+                            deviceAttrCls
+                                    .getConstructor(AudioDeviceInfo.class)
+                                    .newInstance(speaker);
+
+                    result =
+                            ((Boolean) setPreferred.invoke(
+                                    audioManager,
+                                    mediaStrategy,
+                                    deviceAttributes
+                            )).booleanValue();
+
+                    System.out.println(
+                            "EXTBRIDGE_AUDIO_SPEAKER_ROUTE"
+                    );
+                }
+            }
+
 
             Object preferred =
                     getPreferred.invoke(audioManager, mediaStrategy);
@@ -636,19 +727,22 @@ public class ExtBridge implements Runnable {
                     "EXTBRIDGE_AUDIO_MEDIA_SET"
                             + " hdmi=" + hdmi
                             + " result=" + result
-                            + " target=" + target
-                            + " preferred=" + String.valueOf(preferred));
+                            + " preferred=" + String.valueOf(preferred)
+            );
 
             System.out.flush();
 
             return result;
 
         } catch (Throwable t) {
-            System.err.println("EXTBRIDGE_AUDIO_MEDIA_SET_ERROR " + t);
+            System.err.println(
+                    "EXTBRIDGE_AUDIO_MEDIA_SET_ERROR " + t
+            );
             t.printStackTrace(System.err);
             return false;
         }
     }
+
     private static boolean isMediaAudioOnHdmi() {
         try {
             AudioManager audioManager =
@@ -751,8 +845,7 @@ public class ExtBridge implements Runnable {
             }
             sCtx = fixShellContext(sCtx);
             setMediaAudioOutput(false);
-            inspectAudioRoutingApi();
-            inspectMediaAudioStrategy();
+
             sDm = (DisplayManager) sCtx.getSystemService(Context.DISPLAY_SERVICE);
             sIm = (InputManager) sCtx.getSystemService(Context.INPUT_SERVICE);
 
